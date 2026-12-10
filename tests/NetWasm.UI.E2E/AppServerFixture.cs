@@ -32,8 +32,16 @@ public class AppServerFixture : IAsyncLifetime
 
     public IBrowser Browser { get; private set; } = null!;
 
+    /// <summary>False when the server can't run on this machine (e.g. no wasmtime): the fixture then starts nothing.</summary>
+    public virtual bool Available => true;
+
     public async Task InitializeAsync()
     {
+        if (!Available)
+        {
+            return;
+        }
+
         var external = sample == "Counter" ? Environment.GetEnvironmentVariable("NETWASM_UI_E2E_URL") : null;
         await StartGate.WaitAsync();
         try
@@ -295,7 +303,12 @@ public sealed class WasiSsrServerFixture : AppServerFixture
     {
     }
 
-    protected override string ServerFileName => FindWasmtime();
+    /// <summary>wasmtime from <c>WASMTIME</c>, the PATH or its default install folders; null when it is not installed.</summary>
+    public static string? Wasmtime { get; } = FindWasmtime();
+
+    public override bool Available => Wasmtime is not null;
+
+    protected override string ServerFileName => Wasmtime!;
 
     protected override async Task PrepareAsync(string root)
     {
@@ -324,7 +337,7 @@ public sealed class WasiSsrServerFixture : AppServerFixture
 
     protected override bool IsReadyLine(string line) => line.StartsWith("Serving HTTP on", StringComparison.Ordinal);
 
-    private static string FindWasmtime()
+    private static string? FindWasmtime()
     {
         if (Environment.GetEnvironmentVariable("WASMTIME") is { Length: > 0 } configured)
         {
@@ -335,8 +348,19 @@ public sealed class WasiSsrServerFixture : AppServerFixture
         var candidates = (Environment.GetEnvironmentVariable("PATH") ?? string.Empty).Split(Path.PathSeparator)
             .Append(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Wasmtime", "bin"))
             .Append(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".wasmtime", "bin"));
-        return candidates.Select(d => Path.Combine(d, exe)).FirstOrDefault(File.Exists)
-            ?? throw new InvalidOperationException("wasmtime is not installed (https://wasmtime.dev); set WASMTIME to its path.");
+        return candidates.Select(d => Path.Combine(d, exe)).FirstOrDefault(File.Exists);
+    }
+}
+
+/// <summary>A test that needs wasmtime: skipped when it is not installed.</summary>
+public sealed class WasmtimeFactAttribute : FactAttribute
+{
+    public WasmtimeFactAttribute()
+    {
+        if (WasiSsrServerFixture.Wasmtime is null)
+        {
+            Skip = "wasmtime is not installed (https://wasmtime.dev); set WASMTIME to its path.";
+        }
     }
 }
 
@@ -354,14 +378,56 @@ public sealed class WasiSsrCollection : ICollectionFixture<WasiSsrServerFixture>
     public const string Name = "ssr-wasi";
 }
 
+/// <summary>
+/// One collection per sample, so a filtered run starts only the servers its tests need, and the samples' tests run in
+/// parallel (xUnit runs collections in parallel; tests within one collection run one at a time).
+/// </summary>
 [CollectionDefinition(Name)]
-public sealed class AppCollection : ICollectionFixture<AppServerFixture>, ICollectionFixture<WidgetsServerFixture>, ICollectionFixture<FetchServerFixture>, ICollectionFixture<InteropServerFixture>, ICollectionFixture<PrimitivesServerFixture>, ICollectionFixture<WorkersServerFixture>, ICollectionFixture<TspServerFixture>
+public sealed class CounterCollection : ICollectionFixture<AppServerFixture>
 {
-    public const string Name = "app";
+    public const string Name = "counter";
 }
 
-/// <summary>Base class: a fresh browser context per test, failing the test on any console error or page error.</summary>
-[Collection(AppCollection.Name)]
+[CollectionDefinition(Name)]
+public sealed class WidgetsCollection : ICollectionFixture<WidgetsServerFixture>
+{
+    public const string Name = "widgets";
+}
+
+[CollectionDefinition(Name)]
+public sealed class FetchCollection : ICollectionFixture<FetchServerFixture>
+{
+    public const string Name = "fetch";
+}
+
+[CollectionDefinition(Name)]
+public sealed class InteropCollection : ICollectionFixture<InteropServerFixture>
+{
+    public const string Name = "interop";
+}
+
+[CollectionDefinition(Name)]
+public sealed class PrimitivesCollection : ICollectionFixture<PrimitivesServerFixture>
+{
+    public const string Name = "primitives";
+}
+
+[CollectionDefinition(Name)]
+public sealed class WorkersCollection : ICollectionFixture<WorkersServerFixture>
+{
+    public const string Name = "workers";
+}
+
+[CollectionDefinition(Name)]
+public sealed class TspCollection : ICollectionFixture<TspServerFixture>
+{
+    public const string Name = "tsp";
+}
+
+/// <summary>
+/// Base class: a fresh browser context per test, failing the test on any console error or page error. Each test class
+/// names the collection of the sample it tests.
+/// </summary>
 public abstract class PageTest : IAsyncLifetime
 {
     private readonly List<string> errors = new();

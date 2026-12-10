@@ -5,7 +5,8 @@ namespace NetWasm.UI.E2E;
 
 /// <summary>
 /// samples/Ssr: a server renders each page to HTML (with the quotes as transfer state) and the browser app hydrates
-/// it, adopting the server's DOM instead of building it again. Runs against both servers below.
+/// it, adopting the server's DOM instead of building it again. Runs against both servers below; each declares the
+/// tests, so the wasmtime ones can be skipped when wasmtime is not installed.
 /// </summary>
 public abstract class SsrTests : PageTest
 {
@@ -44,8 +45,7 @@ public abstract class SsrTests : PageTest
         await Page.Locator("html[data-ready=true]").WaitForAsync();
     }
 
-    [Fact]
-    public async Task Pages_have_their_content_and_data_without_javascript()
+    protected async Task Pages_have_their_content_and_data_without_javascriptAsync()
     {
         await using var context = await App.Browser.NewContextAsync(new() { BaseURL = App.BaseUrl, JavaScriptEnabled = false });
         var page = await context.NewPageAsync();
@@ -56,8 +56,7 @@ public abstract class SsrTests : PageTest
         await Expect(page.Locator("script#nwui-state")).ToHaveCountAsync(1);
     }
 
-    [Fact]
-    public async Task The_app_adopts_the_server_dom_and_the_transferred_data()
+    protected async Task The_app_adopts_the_server_dom_and_the_transferred_dataAsync()
     {
         await OpenSsrAsync("/quotes");
 
@@ -67,8 +66,7 @@ public abstract class SsrTests : PageTest
         Assert.Empty(warnings);
     }
 
-    [Fact]
-    public async Task Hydrated_elements_handle_events()
+    protected async Task Hydrated_elements_handle_eventsAsync()
     {
         await OpenSsrAsync("/counter");
 
@@ -79,8 +77,7 @@ public abstract class SsrTests : PageTest
         Assert.Empty(warnings);
     }
 
-    [Fact]
-    public async Task Client_side_navigation_loads_data_from_the_api()
+    protected async Task Client_side_navigation_loads_data_from_the_apiAsync()
     {
         await OpenSsrAsync("/");
 
@@ -92,8 +89,34 @@ public abstract class SsrTests : PageTest
 
 /// <summary>Server rendering in ASP.NET Core (<c>MapNetWasmUI(root)</c>).</summary>
 [Collection(SsrCollection.Name)]
-public sealed class AspNetCoreSsrTests(SsrServerFixture app) : SsrTests(app);
+public sealed class AspNetCoreSsrTests(SsrServerFixture app) : SsrTests(app)
+{
+    [Fact]
+    public Task Pages_have_their_content_and_data_without_javascript() => Pages_have_their_content_and_data_without_javascriptAsync();
+
+    [Fact]
+    public Task The_app_adopts_the_server_dom_and_the_transferred_data() => The_app_adopts_the_server_dom_and_the_transferred_dataAsync();
+
+    [Fact]
+    public Task Hydrated_elements_handle_events() => Hydrated_elements_handle_eventsAsync();
+
+    [Fact]
+    public Task Client_side_navigation_loads_data_from_the_api() => Client_side_navigation_loads_data_from_the_apiAsync();
+}
 
 /// <summary>Server rendering in a NetWasm wasi:http component under wasmtime.</summary>
 [Collection(WasiSsrCollection.Name)]
-public sealed class WasiSsrTests(WasiSsrServerFixture app) : SsrTests(app);
+public sealed class WasiSsrTests(WasiSsrServerFixture app) : SsrTests(app)
+{
+    [WasmtimeFact]
+    public Task Pages_have_their_content_and_data_without_javascript() => Pages_have_their_content_and_data_without_javascriptAsync();
+
+    [WasmtimeFact]
+    public Task The_app_adopts_the_server_dom_and_the_transferred_data() => The_app_adopts_the_server_dom_and_the_transferred_dataAsync();
+
+    [WasmtimeFact]
+    public Task Hydrated_elements_handle_events() => Hydrated_elements_handle_eventsAsync();
+
+    [WasmtimeFact]
+    public Task Client_side_navigation_loads_data_from_the_api() => Client_side_navigation_loads_data_from_the_apiAsync();
+}
