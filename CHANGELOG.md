@@ -44,6 +44,64 @@ See [Compatibility and versioning](docs/compatibility.md).
   one place at a time: showing the same one in a second place while the first is still there
   throws, and once the first place is gone it can be shown again and builds its page afresh. See
   "Custom outlets" in docs/routing.md (#109).
+- Route titles and metadata: `Route(pattern, render, title:, meta:)` (also on `Html.Route`). The
+  innermost shown route with a title sets `document.title`, and prerendered pages get it in their
+  `<title>`. `Router.Match` is a signal with the shown routes, outermost first, each with its
+  `Route` and `Params`. Several `Routes` side by side (a main area and a sidebar) are all counted.
+  A custom history for `createDomHost` may take titles over with an optional `setTitle(title)`.
+  See "Titles and meta" in docs/routing.md (#109).
+- samples/Routing: a small prerendered app for the router's browser tests.
+- `Router.Query`, a signal with the parsed query (`RouteQuery`), modelled on ASP.NET Core's
+  `IQueryCollection`: keys ignore case, a key given more than once keeps every value
+  (`QueryValues`, like `StringValues`), and `+` is a space. It is built the first time it's read
+  and changes only when the query does. `Router.Navigate(path, query:)` adds name and value
+  pairs to the path, encoded; pairs with a null value are skipped. See "Query" in
+  docs/routing.md (#109).
+- Routes can declare their nested routes: `Route(pattern, render, children: [...])` (also on
+  `Html.Route`). A route with children is a prefix, so `/settings` works like `/settings/*`, and
+  its page renders the children with `Routes()`. The whole table is then known before any page is
+  built. See "Declaring children with their parent" in docs/routing.md (#109).
+- Route names: `Route(pattern, render, name:)` (also on `Html.Route`), `Router.PathFor(name,
+  ("id", "42"))` builds the route's app path with its values encoded and its parents' patterns,
+  and `Router.HasRoute(name)` tells whether it's in a table now. `PathFor` throws for a value that
+  is empty or a `.` or `..` segment, which browsers would resolve to another path. Debug builds
+  warn in the console when `PathFor` has to guess a route's parents. See "Route names" in
+  docs/routing.md (#109).
+- Navigation guards. `Router.BeforeNavigate(nav => …)` runs before every navigation, and
+  `Router.BeforeLeave(…)`, called while building a page, runs only when a navigation would dispose
+  that page. A guard can allow, refuse or `nav.Redirect(path)`; it can answer later
+  (`ValueTask<bool>`), and a newer navigation cancels `nav.CancellationToken`. `nav.ToMatch`
+  lists the target's routes with their `Meta` before any page is built. A refused back or forward
+  step is undone with `history.go`, so the history stays intact. After 20 redirects in a row the
+  navigation is dropped and reported to `App.OnError`. `Router.NavigateAsync`
+  tells whether a navigation happened. Without guards, navigation runs the same code as before.
+- `Router.BeforeUnload(() => isDirty)` turns on the browser's own "leave site?" prompt while it
+  returns true. See "Navigation guards" and "Warning before the tab closes" in docs/routing.md (#109).
+- Reloading the current page, opt-in: `Router.Reload()` throws the shown page away and builds it
+  again, keeping the layouts around it (`Reload(RouteLevel.All)` rebuilds from the outermost
+  `Routes`). `Link(href, reload: true, …)`, `NavLink(…, reload: true, …)` and `<Link reload>` in
+  templates reload when they point at the page shown, and `Route(…, sameLink: SameLink.Reload)`
+  makes any navigation to the current path reload. A reload is a navigation of kind `Reload`, so
+  guards can ask first. It adds no history entry and scrolls to the top unless the path has a
+  `#fragment`. A link to the current page still does nothing by default. See "Reloading the
+  current page" in docs/routing.md (#109).
+
+### Changed
+
+- `Routes()` and `Routes(notFound)` with no routes render the children declared on the route whose
+  page they are in, and throw `InvalidOperationException` anywhere else. Before, they rendered an
+  empty table (only the not-found page). If you relied on that, pass an explicit empty table:
+  `new Routes([], notFound)` (#109).
+
+- A change of the query alone keeps the page. Before, `/todos?page=2` → `/todos?page=3` disposed
+  and rebuilt the page, against what docs/routing.md said, so a search box that kept its text in
+  the URL lost its focus on every keystroke. `RouteParams.SameAs` no longer compares the query,
+  and `RouteParams.Query` keeps the query the page was built with. A page that should follow the
+  query reads `Router.Query` instead (#109).
+- History entries the router adds carry `{ nwuiPos: n }` as their `history.state` instead of
+  `null`, so a back or forward step a guard refuses can be undone exactly. An app that calls
+  `pushState` itself keeps working; a refused step over such an entry gets the old URL back with
+  a replace (#109).
 
 ### Fixed
 

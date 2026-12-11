@@ -21,7 +21,10 @@ public sealed class RouteParams
 
     public int Count => names.Length;
 
-    /// <summary>Raw query string without the leading <c>?</c>, or empty.</summary>
+    /// <summary>
+    /// Raw query string without the leading <c>?</c>, or empty, as it was when the route matched. A change of
+    /// the query alone keeps the page, so this doesn't follow it; read <see cref="Router.Query"/> to react.
+    /// </summary>
     public string Query { get; }
 
     /// <summary>The decoded value for <paramref name="name"/>, or null when the pattern has no such parameter.</summary>
@@ -46,10 +49,13 @@ public sealed class RouteParams
     public int GetInt(string name, int fallback = 0) =>
         int.TryParse(this[name], NumberStyles.Integer, CultureInfo.InvariantCulture, out var v) ? v : fallback;
 
-    /// <summary>True when both captured the same values; used to avoid rebuilding a page for an identical match.</summary>
+    /// <summary>
+    /// True when both captured the same parameter values; used to avoid rebuilding a page for an identical match.
+    /// The query isn't compared: a change of the query alone keeps the page.
+    /// </summary>
     public bool SameAs(RouteParams other)
     {
-        if (other.Count != Count || other.Query != Query)
+        if (other.Count != Count)
         {
             return false;
         }
@@ -195,6 +201,75 @@ public sealed class RoutePattern
         // A prefix route keeps its page while the nested part (including the query) changes.
         result = new RouteParams(names, values, prefix ? string.Empty : query);
         return true;
+    }
+
+    /// <summary>
+    /// Appends this pattern's path to <paramref name="sb"/> with each parameter taken from <paramref name="values"/>
+    /// and encoded (a catch-all keeps its slashes). A prefix pattern's <c>/*</c> is left out. Marks the values used.
+    /// </summary>
+    /// <exception cref="ArgumentException">
+    /// A value is missing, empty, or a <c>.</c> or <c>..</c> segment. Browsers resolve dot segments, even encoded
+    /// ones (<c>%2E%2E</c>), so such a value would lead to another path than the route's.
+    /// </exception>
+    internal void AppendPath(System.Text.StringBuilder sb, (string Name, string Value)[] values, bool[] used, string routeName)
+    {
+        for (var i = 0; i < segments.Length; i++)
+        {
+            var name = paramNames[i];
+            if (name is null)
+            {
+                sb.Append('/').Append(segments[i]);
+                continue;
+            }
+
+            var found = -1;
+            for (var v = 0; v < values.Length; v++)
+            {
+                if (values[v].Name == name)
+                {
+                    found = v;
+                    break;
+                }
+            }
+
+            if (found < 0)
+            {
+                throw new ArgumentException($"Route '{routeName}' needs a value for '{name}'.", nameof(values));
+            }
+
+            used[found] = true;
+            var value = values[found].Value ?? string.Empty;
+            if (catchAll && i == segments.Length - 1)
+            {
+                var start = 0;
+                for (var c = 0; c <= value.Length; c++)
+                {
+                    if (c == value.Length || value[c] == '/')
+                    {
+                        if (c > start)
+                        {
+                            AppendSegment(sb, value.Substring(start, c - start), routeName, name);
+                        }
+
+                        start = c + 1;
+                    }
+                }
+            }
+            else
+            {
+                AppendSegment(sb, value, routeName, name);
+            }
+        }
+    }
+
+    private static void AppendSegment(System.Text.StringBuilder sb, string segment, string routeName, string name)
+    {
+        if (segment.Length == 0 || segment == "." || segment == "..")
+        {
+            throw new ArgumentException($"Route '{routeName}': '{segment}' isn't a valid value for '{name}'.", "values");
+        }
+
+        sb.Append('/').Append(Url.Encode(segment));
     }
 
     private static string StripQuery(string path)
