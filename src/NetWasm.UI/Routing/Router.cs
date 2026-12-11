@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using NetWasm.UI.Reactive;
 
 namespace NetWasm.UI.Routing;
@@ -11,6 +12,8 @@ public sealed class Router
 {
     private readonly IHistory history;
     private readonly Signal<string> path;
+    private Computed<IReadOnlyList<RouteMatch>>? match;
+    private Computed<RouteQuery>? query;
 
     private Router(IHistory history, string basePath)
     {
@@ -52,6 +55,102 @@ public sealed class Router
     /// <summary>The current app path (without <see cref="BasePath"/>) including query and hash. Reading it inside an effect tracks it.</summary>
     public IReadOnlySignal<string> Path => path;
 
+    /// <summary>
+    /// The first outermost <see cref="RouteOutlet"/>; follow its <c>Next</c> for the others, in build order, and
+    /// its <c>FirstInner</c> for the levels nested in them. Several can be side by side (a main area and a
+    /// sidebar, say). Check <c>IsLive</c> before use.
+    /// </summary>
+    internal RouteOutlet? FirstRoot;
+
+    /// <summary>Set by <see cref="Match"/>; called when a level shows another route.</summary>
+    internal Action? LevelChanged;
+
+    /// <summary>
+    /// The routes shown now, outermost first (a layout, then its child page), with their <see cref="Route.Meta"/>.
+    /// With several <see cref="Routes"/> side by side, each one's routes follow in the order they were built. The
+    /// not-found page has no entry. Reading it inside an effect tracks it.
+    /// </summary>
+    public IReadOnlySignal<IReadOnlyList<RouteMatch>> Match => match ??= Unowned(() =>
+    {
+        var version = new Signal<int>(0);
+        LevelChanged = () => version.Value = version.Peek() + 1;
+        return new Computed<IReadOnlyList<RouteMatch>>(() =>
+        {
+            _ = version.Value;
+            var list = new List<RouteMatch>();
+            AddShown(FirstRoot, list);
+            return list;
+        });
+    });
+
+    private static void AddShown(RouteOutlet? first, List<RouteMatch> list)
+    {
+        for (var level = first; level is not null; level = level.Next)
+        {
+            if (level.IsLive)
+            {
+                if (level.ShownRoute is { } route)
+                {
+                    list.Add(new RouteMatch(route, level.ShownParams!));
+                }
+
+                AddShown(level.FirstInner, list);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Sets the document title from the shown routes: the innermost route with a title wins; with several
+    /// <see cref="Routes"/> side by side at the same depth, the one built first.
+    /// </summary>
+    internal static void UpdateTitle(RouteOutlet changed)
+    {
+        if (Current is not { history: IBrowserHistory browser } router)
+        {
+            return;
+        }
+
+        string? title = null;
+        var depth = -1;
+        FindTitle(router.FirstRoot, 0, ref title, ref depth);
+        if (title is not null)
+        {
+            browser.SetTitle(title);
+        }
+    }
+
+    private static void FindTitle(RouteOutlet? first, int depth, ref string? title, ref int found)
+    {
+        for (var level = first; level is not null; level = level.Next)
+        {
+            if (level.IsLive)
+            {
+                if (depth > found && level.ShownRoute?.Title is { } t)
+                {
+                    title = t;
+                    found = depth;
+                }
+
+                FindTitle(level.FirstInner, depth + 1, ref title, ref found);
+            }
+        }
+    }
+
+    private static T Unowned<T>(Func<T> create)
+    {
+        // Created on first read, possibly while a page builds: it must not be disposed with that page.
+        var owner = Tracker.CurrentOwner;
+        Tracker.CurrentOwner = null;
+        try
+        {
+            return Tracker.Untracked(create);
+        }
+        finally
+        {
+            Tracker.CurrentOwner = owner;
+        }
+    }
+
     /// <summary>Path without query and hash.</summary>
     public string PathName
     {
@@ -77,6 +176,128 @@ public sealed class Router
 
         history.Navigate(Href(to), replace);
         path.Value = to;
+    }
+
+    /// <summary>
+    /// Navigates to <paramref name="to"/> with <paramref name="query"/> added to its query string. Pairs with a
+    /// null value are skipped; a name given more than once gives the key several values. Names and values are
+    /// encoded.
+    /// </summary>
+    public void Navigate(string to, (string Name, string? Value)[] query, bool replace = false) =>
+        Navigate(QueryString.Append(to, query), replace);
+
+    /// <summary>
+    /// The current query, parsed: keys ignore case, and a key given more than once has several values. Reading
+    /// it inside an effect tracks it; it changes only when the query does.
+    /// </summary>
+    public IReadOnlySignal<RouteQuery> Query => query ??= Unowned(() =>
+    {
+        string? last = null;
+        var parsed = RouteQuery.Empty;
+        return new Computed<RouteQuery>(() =>
+        {
+            var q = QueryString.Of(path.Value);
+            if (q != last)
+            {
+                last = q;
+                parsed = RouteQuery.Parse(q);
+            }
+
+            return parsed;
+        });
+    });
+
+    /// <summary>
+    /// The app path of the route named <paramref name="name"/>, with its parameters filled in and encoded:
+    /// <c>PathFor("user", ("id", "42"))</c> gives <c>/users/42</c>. Nested routes include their parents' patterns.
+    /// Pass the result to <see cref="Navigate(string, bool)"/> or <c>Link</c>.
+    /// </summary>
+    /// <remarks>
+    /// Routes declared with <c>children:</c> know their parents from the start. A route in a layout's own
+    /// <see cref="Routes"/> learns its parent only when that layout is first shown; until then its pattern is taken as
+    /// a top-level one. Declare nested routes with <c>children:</c> to name them.
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">No route has that name.</exception>
+    /// <exception cref="ArgumentException">
+    /// A parameter has no value, a value names no parameter, or a value is empty or a <c>.</c> or <c>..</c> segment.
+    /// </exception>
+    public string PathFor(string name, params (string Name, string Value)[] values)
+    {
+        var route = RouteNames.Find(name) ?? throw new InvalidOperationException($"No route is named '{name}'.");
+        var chain = new List<Route>();
+        for (var r = route; r is not null; r = r.Parent)
+        {
+            chain.Add(r);
+        }
+
+        if (DevWarnings.Handler is { } warn && !InSomeRoot(chain[chain.Count - 1]))
+        {
+            warn($"PathFor(\"{name}\"): the route isn't in any outermost Routes, so its parents aren't known yet and its " +
+                "pattern was taken as a top-level one. It's probably in a layout's own Routes(...) that hasn't been shown. " +
+                "Declare it with children: on its parent route so PathFor knows its full path from the start.");
+        }
+
+        var sb = new System.Text.StringBuilder();
+        var used = new bool[values.Length];
+        for (var i = chain.Count - 1; i >= 0; i--)
+        {
+            chain[i].Pattern.AppendPath(sb, values, used, name);
+        }
+
+        for (var v = 0; v < values.Length; v++)
+        {
+            if (!used[v])
+            {
+                throw new ArgumentException($"Route '{name}' has no parameter '{values[v].Name}'.", nameof(values));
+            }
+        }
+
+        return sb.Length == 0 ? "/" : sb.ToString();
+    }
+
+    /// <summary>
+    /// True when a route named <paramref name="name"/> exists and is in a table now: an outermost <see cref="Routes"/>,
+    /// or under a parent that is. Before any <see cref="Routes"/> is built, every named route counts. A route in a
+    /// layout's own <see cref="Routes"/> counts only once that layout has been shown; declare it with
+    /// <c>children:</c> instead.
+    /// </summary>
+    public bool HasRoute(string name)
+    {
+        var top = RouteNames.Find(name);
+        if (top is null)
+        {
+            return false;
+        }
+
+        while (top.Parent is not null)
+        {
+            top = top.Parent;
+        }
+
+        return InSomeRoot(top);
+    }
+
+    /// <summary>True when <paramref name="route"/> is in an outermost table, or when none is built yet (nothing to check).</summary>
+    private bool InSomeRoot(Route route)
+    {
+        var any = false;
+        for (var root = FirstRoot; root is not null; root = root.Next)
+        {
+            if (root.IsLive)
+            {
+                any = true;
+                var table = root.GetRoutes();
+                for (var i = 0; i < table.Count; i++)
+                {
+                    if (table[i] == route)
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+
+        return !any;
     }
 
     /// <summary>The browser URL for an app path: <see cref="BasePath"/> + <paramref name="appPath"/>. Other URLs are returned unchanged.</summary>
