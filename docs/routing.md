@@ -22,7 +22,8 @@ private static Node NotFound() => P("Not found");
 - Routes are tried in order; the first match wins. Without a match, the `notFound` function is
   rendered (or nothing).
 - `Routes` rebuilds a page in a fresh `Scope` only when the matched route or its parameters
-  change. A query or hash change alone does not rebuild the page.
+  change. A query or hash change alone keeps the page; read [`Router.Query`](#query) to react
+  to the query.
 - Pages are disposed when you navigate away. Keep state that should survive in a store provided
   via [context](reactivity.md#context-and-stores).
 
@@ -50,6 +51,53 @@ private static Node SettingsLayout() =>
 Links and `Navigate` always take full app paths (`/settings/profile`), not paths relative to
 the prefix.
 
+### Declaring children with their parent
+
+A route can also declare its nested routes itself. A route with children is a prefix, so the `/*`
+is optional: `/settings` matches `/settings` and the paths below it. The layout renders the
+children with `Routes()` (no arguments, or only a not-found function):
+
+```csharp
+Routes(
+    Route("/", Home),
+    Route("/settings", SettingsLayout, children: [
+        Route("/", () => P("Choose a section")),
+        Route("/profile", () => new ProfilePage().Render(), name: "profile"),
+        Route("/billing", () => new BillingPage().Render(), name: "billing", meta: new Access("owner")),
+    ]));
+
+private static Node SettingsLayout() =>
+    Div(Nav(…), Routes(() => P("No such setting")));
+```
+
+The page builds the same way. The difference is that the whole table is known before any page is
+built, so [names](#route-names) work for nested routes at any time. Routes in a layout's own `Routes(...)` keep working; they are known only once that
+layout has been shown. `Routes()` with no routes outside the page of a route with children throws.
+
+Several `Routes` can sit side by side, at the top level or in one page: a main area and a sidebar
+that both follow the path, say. Each matches the path on its own. Titles and `Router.Match` take
+them all into account (see below).
+
+## Route names
+
+Give a route a `name` and build its path with `PathFor`, so links don't repeat path strings:
+
+```csharp
+Route("/users/{id}", p => new UserPage(p.Get("id")).Render(), name: "user")
+
+Link(Router.Current!.PathFor("user", ("id", "42")), "Ada")     // /users/42
+```
+
+- Values are encoded, so `?`, `#`, `/` and `%` stay inside their segment; a catch-all (`{*path}`)
+  keeps its slashes. A missing value, a value for a parameter the route doesn't have, an empty
+  value, a `.` or `..` segment (browsers resolve those, even encoded), or an unknown name throws.
+- A nested route's path includes its parents' patterns (`PathFor("billing")` gives `/settings/billing`)
+  when it is declared with `children:`. A route in a layout's own `Routes(...)` learns its parent
+  only when that layout is first shown; until then debug builds warn in the console.
+- `Router.Current!.HasRoute("billing")` is true while the route is in a table that is built, or
+  under a parent that is. Before any `Routes` is built, every named route counts.
+- The latest route created with a name owns it.
+
 ## Route parameters
 
 `RouteParams` (the `p` above):
@@ -59,7 +107,7 @@ the prefix.
 | `p.Get("id")` | the decoded segment; throws if the pattern has no such parameter |
 | `p["id"]` | the decoded segment, or `null` |
 | `p.GetInt("id", fallback: 0)` | the segment as `int`, or the fallback |
-| `p.Query` | the raw query string without `?` (empty if none) |
+| `p.Query` | the raw query string without `?` (empty if none), as it was when the page was built; use [`Router.Query`](#query) to follow it |
 
 ## Links and navigation
 
@@ -78,6 +126,97 @@ the prefix.
   the path without them. The back button works as usual.
 - A navigation to a new page scrolls to the top, unless the path has a `#fragment`. Back and
   forward leave the scroll position to the browser.
+
+## Navigation guards
+
+Guards run before a navigation and can allow it, refuse it or send it elsewhere:
+
+```csharp
+// App-wide, for example an access check:
+Router.Current!.BeforeNavigate(nav =>
+{
+    if (!auth.IsSignedIn && nav.To != "/login")
+    {
+        nav.Redirect("/login");
+    }
+
+    return new(true);
+});
+
+// Per page, while building it:
+Router.Current!.BeforeLeave(async nav =>
+    !form.IsDirty || await dialog.Confirm("Discard your changes?", nav.CancellationToken));
+```
+
+- `nav` has `From`, `To` (app paths with query and hash) and `Kind`: `Push`, `Replace` or
+  `Traverse` (the back and forward buttons), as in the browser's Navigation API.
+- `BeforeLeave` runs only when the navigation disposes the page built by the nearest `Routes`.
+  A change of a child route under a layout runs the child page's guard, not the layout's, and a
+  change of the query alone runs none.
+- **Order:** leave guards first, innermost page first, then app-wide guards in the order they were
+  added. The first `false` stops the rest.
+- **Redirect:** `nav.Redirect(path)` drops the navigation and starts a new one, which runs the guards
+  again. It pushes a history entry if the original would have, and replaces the entry otherwise.
+  After 20 redirects in a row (guards that send each other back and forth), the navigation is dropped,
+  the app stays where it is, and an error goes to `App.OnError`.
+- **Synchronous when possible:** when every guard returns a completed `ValueTask`, the navigation
+  happens at once. Otherwise it happens when the last guard answers. A newer navigation cancels the
+  `nav.CancellationToken` of one that is waiting, and the older answer is ignored. Read the token only
+  in guards that need it: it is created on first read, and apps that never read it are smaller.
+- **Back and forward:** the browser has already changed the URL. If a guard refuses, the router
+  steps back to the entry it came from, so the history stays intact.
+- **`NavigateAsync`** tells whether a navigation happened: `true` once it's done, `false` when a guard
+  refused or redirected it, a newer navigation replaced it, or a guard threw.
+- **`nav.ToMatch`** lists the routes the target matches, outermost first, with their `Meta`, before
+  any page is built, so an access rule can redirect:
+
+  ```csharp
+  router.BeforeNavigate(nav =>
+  {
+      foreach (var m in nav.ToMatch)
+      {
+          if (m.Route.Meta is Access a && !user.Has(a.Role)) nav.Redirect("/login");
+      }
+
+      return new(true);
+  });
+  ```
+
+  Declared `children:` are known before their layout is built; a layout's own `Routes` is followed
+  only while that layout is shown.
+- A custom history passed to `createDomHost({ history })` may offer `position()` and `go(delta)`;
+  without them a refused back or forward step gets the old URL back with a replace.
+- A guard added while building is removed with its component. Both methods also return an
+  `IDisposable`. A guard that throws cancels the navigation.
+
+## Warning before the tab closes
+
+`BeforeLeave` covers navigations inside the app. For closing or reloading the tab, the browser shows
+its own prompt:
+
+```csharp
+Router.Current!.BeforeUnload(() => form.IsDirty);   // reactive: follows the signals it reads
+```
+
+It's removed with the component that added it, or when the returned `IDisposable` is disposed.
+
+## Titles and meta
+
+```csharp
+Route("/users/{id}", p => new UserPage(p.Get("id")).Render(), title: "User", meta: new Access("admin"))
+```
+
+- **`title`:** sets `document.title` while the route's page is shown. The innermost shown route
+  with a title wins; a page without one leaves the title of the layout around it, or the last one.
+  With several `Routes` side by side, the deepest title wins, and at the same depth the `Routes`
+  built first (put the main area before the sidebar). Prerendered pages get the title in their
+  `<title>`. The text is set as is, never parsed as HTML.
+- **`meta`:** any object the app chooses. `Router.Current!.Match` is a signal with the shown routes,
+  outermost first, each with `Route` (and its `Title` and `Meta`) and `Params`. The not-found page
+  has no entry. With several `Routes` side by side, each one's routes follow in the order they were
+  built. A `Routes` that goes away without a navigation (a sidebar hidden by `Show`) drops out at once.
+- A custom history passed to `createDomHost({ history })` can take titles over with an optional
+  `setTitle(title)`; without it they go to the document.
 
 ## Custom outlets
 
@@ -117,6 +256,32 @@ sealed class SafeRoutes : RouteOutlet
             error => P("This page failed: " + error.Message)));
 }
 ```
+
+## Query
+
+`Router.Current!.Query` is a signal with the parsed query, modelled on ASP.NET Core's
+`IQueryCollection`:
+
+```csharp
+var query = Router.Current!.Query;
+Text(() => $"Page {query.Value["page"]}")             // ?page=2 → "Page 2"
+var tags = query.Value["tag"];                         // ?tag=a&tag=b
+foreach (var tag in tags) { … }                        // "a", then "b"
+string? joined = tags;                                 // "a,b", as StringValues does
+```
+
+- Keys ignore case. A missing key gives `QueryValues.Empty` (`Count` 0; `null` as a string).
+- `+` is a space, and names and values are percent-decoded. A malformed escape (`%zz`) is kept as
+  it is. `?flag` gives `flag` the value `""`.
+- The signal is built the first time it's read, and changes only when the query does, so an
+  effect that reads it doesn't re-run for a path or hash change.
+- To build a query, pass name and value pairs: `Navigate("/search", [("q", text), ("page", page > 1 ? page.ToString(CultureInfo.InvariantCulture) : null)])`.
+  Names and values are encoded. Pairs with a null value are skipped, a name given twice gives two
+  values, and existing query and `#fragment` parts of the path are kept.
+
+A change of the query alone keeps the page, as in Vue Router, React Router, Angular and Blazor: a
+search box that keeps its text in the URL keeps its focus. `RouteParams.Query` keeps the query the
+page was built with.
 
 ## Hosting and base path
 
