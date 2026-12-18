@@ -18,6 +18,10 @@ See [Compatibility and versioning](docs/compatibility.md).
   tells whether a navigation happened. Without guards, navigation runs the same code as before.
 - `Router.BeforeUnload(() => isDirty)` turns on the browser's own "leave site?" prompt while it
   returns true. See "Navigation guards" and "Warning before the tab closes" in docs/routing.md (#109).
+- `Html.DocumentOrder(nodeIds, order)`: the indices of nodes in the order they are in the DOM, for
+  a component whose parts register as they are built (#91). Same rules as the other DOM reads;
+  a host that cannot tell keeps the order given. Hosts answer it through the new optional
+  `IDomOrderQueries.ComparePosition`, which `BrowserDomHost` and the test host implement.
 
 ### Changed
 
@@ -26,6 +30,15 @@ See [Compatibility and versioning](docs/compatibility.md).
   for back and forward, it also adds `nwuiPos` to an entry that has none when it first sees it (the
   first entry, a plain `<a href="#section">` link's, or one an app pushed itself), keeping any other
   fields of that state (#109).
+
+### Fixed
+
+- Primitives: the keys follow the order items are shown in Tabs, Menu, Select, Combobox,
+  MultiCombobox and Command, also after a keyed `@foreach` moves them, an `@if` adds one between
+  others, or one leaves (#91). They followed the order the items were built in. Opening a Select
+  or a combobox starts on the first enabled option shown. The option a combobox or Command
+  highlights while typing is still the first enabled one built, so keep keying filtered rows by
+  the query.
 
 ## [0.22.0] - 2026-12-18
 

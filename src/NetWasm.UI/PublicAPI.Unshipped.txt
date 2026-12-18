@@ -1,4 +1,6 @@
 #nullable enable
+NetWasm.UI.Dom.IDomOrderQueries
+NetWasm.UI.Dom.IDomOrderQueries.ComparePosition(int firstId, int secondId) -> int
 NetWasm.UI.Routing.NavigationKind
 NetWasm.UI.Routing.NavigationKind.Push = 0 -> NetWasm.UI.Routing.NavigationKind
 NetWasm.UI.Routing.NavigationKind.Replace = 1 -> NetWasm.UI.Routing.NavigationKind
@@ -15,3 +17,4 @@ NetWasm.UI.Routing.Router.BeforeNavigate(System.Func<NetWasm.UI.Routing.Navigati
 NetWasm.UI.Routing.Router.BeforeUnload(System.Func<bool>! shouldWarn) -> System.IDisposable!
 NetWasm.UI.Routing.Router.NavigateAsync(string! to, (string! Name, string? Value)[]! query, bool replace = false) -> System.Threading.Tasks.ValueTask<bool>
 NetWasm.UI.Routing.Router.NavigateAsync(string! to, bool replace = false) -> System.Threading.Tasks.ValueTask<bool>
+static NetWasm.UI.Html.DocumentOrder(System.ReadOnlySpan<int> nodeIds, System.Span<int> order) -> void
