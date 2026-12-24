@@ -76,6 +76,7 @@ namespaces are `NetWasm.UI`.
 | [`NwUi.ServerFunctions.AspNetCore`](https://www.nuget.org/packages/NwUi.ServerFunctions.AspNetCore) (preview) | The server side: `AddServerService<T, TImpl>()` and `MapServerFunctions()`, with authorization and validation on every call. | `dotnet add package NwUi.ServerFunctions.AspNetCore` in the server. |
 | [`NwUi.ServerFunctions.Server`](https://www.nuget.org/packages/NwUi.ServerFunctions.Server) (preview) | The host-agnostic server side, which the ASP.NET Core package builds on: `ServerFunctionHost` serves contracts from a NetWasm wasi:http component, and server filters run around every call. | `dotnet add package NwUi.ServerFunctions.Server` in a wasi:http server. |
 | [`NwUi.Data`](https://www.nuget.org/packages/NwUi.Data) (preview) | Shared queries: one load per key for all the components that read it, transferred from a server render to hydration. With Server Functions, generated `…Query()` helpers. See [Shared queries](docs/data.md). | `dotnet add package NwUi.Data` in the shared project (or the app). |
+| [`NwUi.Reactive.Models`](https://www.nuget.org/packages/NwUi.Reactive.Models) (preview) | Edit models: `[EditModel(typeof(Dto))]` makes a reactive, editable copy of a type you don't own, with `From`, `Apply`, `ToDto` and change tracking (`IsDirty`, `AcceptChanges`, `RevertChanges`). See [Edit models](docs/reactive-models.md). | `dotnet add package NwUi.Reactive.Models` in the app. |
 | [`NwUi.Realtime`](https://www.nuget.org/packages/NwUi.Realtime) (preview) | Realtime events from the server and other browsers: plain `IRealtimeEvent` DTOs, delivered over one shared connection to the same `EventChannel<T>` components use for local events. See [Realtime events](docs/realtime.md). | `dotnet add package NwUi.Realtime` in the shared project and the client. |
 | [`NwUi.Realtime.AspNetCore`](https://www.nuget.org/packages/NwUi.Realtime.AspNetCore) (preview) | The server side: `AddRealtime()`, `MapRealtime()` and `IRealtimePublisher`, with audiences, groups, tenant partitions and authorization. | `dotnet add package NwUi.Realtime.AspNetCore` in the server. |
 | [`NwUi.ServerFunctions.Realtime`](https://www.nuget.org/packages/NwUi.ServerFunctions.Realtime) (preview) | Push invalidation: when another user's command changes data, the server tells the open apps over the realtime connection and their queries load again; `HoldRemoteChanges()` keeps an edit form's value and flags the change instead. See [Push invalidation](docs/data.md#push-invalidation-from-the-server). | `dotnet add package NwUi.ServerFunctions.Realtime` in the shared project and the client. |
@@ -221,6 +222,7 @@ dotnet run --project tools/DevServer -- samples/Fetch     # fetch (NetWasm.Brows
 dotnet run --project tools/DevServer -- samples/Widgets   # several apps on one page
 dotnet run --project tools/DevServer -- samples/Interop   # a JS library wrapped in a component
 dotnet run --project tools/DevServer -- samples/Primitives # every primitive, generic item select, table and model binding
+dotnet run --project tools/DevServer -- samples/Board     # [Reactive] classes, SignalList, [Computed] and an edit model
 dotnet run --project tools/DevServer -- samples/Workers   # C# services in Web Workers: one worker and a pool
 dotnet run --project tools/DevServer -- samples/Tsp       # route optimizer in a pool of Web Workers
 pwsh site/build.ps1 -Serve                                # the project website, netui.dev
@@ -311,6 +313,7 @@ NetWasm.UI is new, so AI models have not seen it in training. Give your assistan
 | `src/NetWasm.UI.ServerFunctions.Server` | `NwUi.ServerFunctions.Server`: host-agnostic Server Functions guards, filters and negotiation, and `ServerFunctionHost` for wasi:http. |
 | `src/NetWasm.UI.ServerFunctions.AspNetCore` | `NwUi.ServerFunctions.AspNetCore`: Server Functions registration, guard and endpoints in ASP.NET Core. |
 | `src/NetWasm.UI.Data` | `NwUi.Data`: shared queries and their transfer to hydration. |
+| `src/NetWasm.UI.Reactive.Models` | `NwUi.Reactive.Models`: edit models and (in `src/NetWasm.UI.Reactive.Models.Generator`) their source generator. |
 | `src/NetWasm.UI.Realtime` | `NwUi.Realtime`: realtime events in the browser app (one shared Server-Sent Events connection). |
 | `src/NetWasm.UI.Realtime.AspNetCore` | `NwUi.Realtime.AspNetCore`: the realtime endpoint, publisher, groups and partitions in ASP.NET Core. |
 | `src/NetWasm.UI.ServerFunctions.Realtime` | `NwUi.ServerFunctions.Realtime`: pushed query invalidation in the browser app, and `HeldQuery<T>` for edit forms. |
@@ -324,6 +327,7 @@ NetWasm.UI is new, so AI models have not seen it in training. Give your assistan
 | `samples/Widgets`            | Several independent apps (Wasm instances) on one page.              |
 | `samples/Interop`            | `[JSImport]`, `JSObject`, callbacks and Promises: a JS library in a component. |
 | `samples/Primitives`         | `NwUi.Primitives` components (dialog, popover, menu, select, combobox, command, accordion, …), a generic item select, a data table, model binding and the template language. |
+| `samples/Board`              | Reactive models: a board of lanes and cards as `[Reactive]` classes with `SignalList` properties, `[Computed]` counts, and an editor on an `[EditModel]` of the card, beside its own source. |
 | `samples/Primitives.Theme`   | A design system on top of `NwUi.Primitives`: wrapper components and a stylesheet asset. |
 | `samples/Ssr`                | Server rendering and hydration, with an ASP.NET Core server and a NetWasm wasi:http server (`wasmtime serve`). |
 | `samples/Workers`            | `NwUi.Workers`: C# services in Web Workers, one worker and a pool, with progress and cancellation. |

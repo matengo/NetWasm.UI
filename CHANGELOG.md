@@ -20,6 +20,52 @@ See [Compatibility and versioning](docs/compatibility.md).
   switch, so an app that doesn't set it is unchanged (Counter is byte-for-byte the same). An app that doesn't
   otherwise use `Encoding.UTF8` should leave it off: turning it on adds `Encoding.UTF8` (about 7 KB Brotli in
   Counter). See "Keeping the Wasm small" in docs/deployment.md.
+- `samples/Board`: reactive models in one page. Lanes and cards are `[Reactive]` classes in
+  `@code`, with `SignalList` and `SignalDictionary` properties and `[Computed]` counts, and the
+  editor works on an `[EditModel]` of the card; the page shows its own source. The project site's
+  examples page has a smaller version (Reactive models), and E2E tests cover both the board and
+  the editor. A `models` benchmark (`benchmarks/Shared/ModelCases.cs`; WasmBench `models` mode,
+  `ModelsBench` with `ModelsDriver` in a browser) times one edit in a keyed list of 1,000 and
+  10,000 rows by a new list, a `SignalList<T>` and `[Reactive]` items; see
+  [Benchmarks](docs/benchmarks.md#the-c-side-alone-under-wasmtime).
+- `@code` blocks of `.nwui` files take what C# files take: `[Reactive]` classes declared in the
+  block at any depth (with `[NotReactive]`, `SignalList<T>` and `SignalDictionary<TKey, TValue>`
+  properties and warning `NWUI021`), `[Reactive]` properties of any class in the block, a
+  getter-only `[Reactive] SignalList<T>` on the component, and `[Computed]` properties, with their
+  `ComputeX()` formula in the same declaration (until now `[Computed]` in `@code` was error
+  `NWUI024`, on the component and on types nested in the block). Only what is marked: a `partial` property without
+  `[Reactive]` stays the component's to implement, so a code-behind file that implements one
+  still compiles. The errors are `NWUI002` and `NWUI024`, now reported under those ids (`NWUI024`
+  in a template was reported as `NWUI001`). Templates that use none of it generate the same code.
+- `[Reactive]` classes: `[Reactive]` on a `partial` class makes every `partial` property of it
+  reactive, so a model is reactive all the way down and each binding re-runs only for what it
+  reads. `[NotReactive]` keeps a property plain; `[Reactive(value)]` and `[Computed]` on a property
+  keep their meaning. A property typed `SignalList<T>` or `SignalDictionary<TKey, TValue>` gets one
+  created behind it, and assigning one copies its items in; `[Reactive]` on a getter-only one of any
+  class does the same. Another collection that changes in place (`List<T>`, `IList<T>`, an array …)
+  is warning `NWUI021`. Records and structs are error `NWUI020`: records would lose their value
+  equality, and struct copies would share their signals. See
+  "Reactive classes" in docs/reactivity.md. Apps that don't use it don't change: the attributes
+  aren't kept, and the generated code is only for the classes that have it.
+- Edit models, in the new `NwUi.Reactive.Models` package (preview): `[EditModel(typeof(OrderDto))]
+  public partial class OrderEdit;` generates a reactive, editable copy of a type you don't own, with
+  `From`, `Apply` (writes only what differs, so a refresh re-renders only what changed), `ToDto()`
+  and change tracking: `IsDirty`, `ChangedMembers`, `AcceptChanges()` and `RevertChanges()`.
+  Nested types with an edit model of their own, lists and dictionaries are copied deeply. Errors
+  are `NWUI022`; a source `ToDto()` can't build is warning `NWUI023`. See
+  [Edit models](docs/reactive-models.md).
+- `[MirrorsProperties]`: with model binding on, `@bind` binds a property another source generator
+  adds (`@bind="order.Status"` on an edit model), which the template generator can't see. Put on an
+  attribute class whose first argument is a type, it says that classes carrying the attribute get a
+  settable property for each public property of that type; a bound member chain is typed from it.
+  Apps that don't use such an attribute don't change.
+- `SignalList<T>`: a list whose changes are reactive. A keyed `@foreach` over it, or
+  `Html.Each(() => list, key, render)`, applies each change to its own row (an insert builds one
+  row, a removal disposes one, a move moves one) instead of comparing every key; `Touch(index)`
+  renders a row again after an in-place edit. A change that throws part way makes the next one a
+  full diff. See "Update a long list row by row with SignalList" in docs/reactivity.md. Apps that
+  don't use it don't include it: the replay is built only by the new `Func<SignalList<T>>` overloads
+  of `Each` and `Rows`.
 
 ### Changed
 
@@ -88,6 +134,8 @@ See [Compatibility and versioning](docs/compatibility.md).
   the call does.
 - `NetWasmApp.CreateBuilder()` failed on pages that create their own DOM host (`createDomHost`)
   and pass it to `open()`: the host had no `baseUri`.
+  full diff. See "SignalList" in docs/reactivity.md. Apps that don't use it don't change: the
+  replay is built only by the new `Func<SignalList<T>>` overloads of `Each` and `Rows`.
 - `Router.BeforeUnload` with several apps on one page: each `createDomHost()` now has its own `beforeunload` listener.
   They shared one, so an app that turned its warning off also turned it off for the others. `dispose()` removes it too:
   an app that was not stopped first kept asking until the page was closed.
