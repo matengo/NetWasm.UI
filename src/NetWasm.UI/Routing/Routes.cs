@@ -49,6 +49,63 @@ public sealed class Route
         }
     }
 
+    /// <summary>A route whose nested routes can change: <paramref name="children"/> is read like any reactive value.</summary>
+    /// <param name="pattern">The path pattern, as in <see cref="RoutePattern"/>.</param>
+    /// <param name="render">Builds the page.</param>
+    /// <param name="children">
+    /// Returns the routes nested under this one now. Create each route once, outside the function: a page is kept
+    /// while its <see cref="Route"/> stays, so one created on each call is a new page each time.
+    /// </param>
+    /// <param name="name">As in the other constructor.</param>
+    /// <param name="title">As in the other constructor.</param>
+    /// <param name="meta">As in the other constructor.</param>
+    [System.Runtime.CompilerServices.OverloadResolutionPriority(-1)]
+    public Route(string pattern, Func<RouteParams, Node> render, Func<IReadOnlyList<Route>> children, string? name = null, string? title = null, object? meta = null)
+        : this(AsPrefix(pattern), render, name, title, meta)
+    {
+        childTable = () => RouteTables.Read(children);
+        RouteTables.Enable();
+    }
+
+    /// <summary>How many pages <see cref="KeepAlive"/> keeps, or 0.</summary>
+    internal int Kept { get; private set; }
+
+    /// <summary>Set by <see cref="RunWhileHidden"/>.</summary>
+    internal bool RunsHidden { get; private set; }
+
+    /// <summary>
+    /// Keeps this route's page when another one is shown: out of the DOM, with its state and scroll position, and shown
+    /// again when the path comes back to it. While put aside its effects wait, and each runs at most once when it's
+    /// shown again. <see cref="Html.OnActivated"/> and <see cref="Html.OnDeactivated"/> tell a page about it.
+    /// </summary>
+    /// <param name="pages">
+    /// The most pages put aside, not counting the one shown: one per set of parameters. Past it, the page shown longest
+    /// ago is disposed.
+    /// </param>
+    /// <returns>This route.</returns>
+    public Route KeepAlive(int pages = 1)
+    {
+        if (pages < 1)
+        {
+            throw new ArgumentOutOfRangeException(nameof(pages));
+        }
+
+        Kept = pages;
+        KeptPages.Enable();
+        return this;
+    }
+
+    /// <summary>
+    /// Lets the effects of this route's kept pages run while they're put aside, for a page that must stay up to date. Its
+    /// effects then also see <see cref="Router.Path"/> and <see cref="Router.Query"/> change for other pages.
+    /// </summary>
+    /// <returns>This route.</returns>
+    public Route RunWhileHidden()
+    {
+        RunsHidden = true;
+        return this;
+    }
+
     /// <summary>A route with children is a prefix: <c>/settings</c> is read as <c>/settings/*</c>.</summary>
     private static string AsPrefix(string pattern) =>
         pattern.EndsWith("/*", StringComparison.Ordinal) ? pattern
@@ -125,6 +182,7 @@ public sealed class Route
 public sealed class Routes : RouteOutlet
 {
     private IReadOnlyList<Route>? routes;
+    private readonly Func<IReadOnlyList<Route>>? table;
     private Route? parent;
     private readonly Func<Node>? notFound;
 
@@ -134,19 +192,40 @@ public sealed class Routes : RouteOutlet
         this.notFound = notFound;
     }
 
+    /// <summary>
+    /// Renders the first matching route of a table that can change: <paramref name="routes"/> is read like any reactive
+    /// value, and the path is matched again when it changes. A page whose <see cref="Route"/> is still in the table
+    /// stays, so create each route once, outside the function.
+    /// </summary>
+    [System.Runtime.CompilerServices.OverloadResolutionPriority(-1)]
+    public Routes(Func<IReadOnlyList<Route>> routes, Func<Node>? notFound = null)
+    {
+        table = () => RouteTables.Read(routes);
+        RouteTables.Enable();
+        this.notFound = notFound;
+    }
+
     /// <summary>Renders the children declared on the route whose page this is in.</summary>
     private Routes(Func<Node>? notFound) => this.notFound = notFound;
+
+    /// <summary>Limits the pages kept out of the DOM (<see cref="Route.KeepAlive"/>) across all routes of this table.</summary>
+    /// <returns>This outlet.</returns>
+    public Routes KeepAtMost(int pages)
+    {
+        MaxKeptPages = pages;
+        return this;
+    }
 
     /// <summary><c>Routes()</c> with no routes: the current route's declared children.</summary>
     internal static Routes ChildrenOfCurrent(Func<Node>? notFound) => new(notFound);
 
     /// <inheritdoc/>
-    protected internal override IReadOnlyList<Route> GetRoutes() => routes ?? parent!.Children!;
+    protected internal override IReadOnlyList<Route> GetRoutes() => routes ?? (table is not null ? table() : parent!.Children!);
 
     /// <inheritdoc/>
     protected internal override void Attached()
     {
-        if (routes is null)
+        if (routes is null && table is null)
         {
             parent = Outer?.ShownRoute is { Children: not null } shown
                 ? shown
